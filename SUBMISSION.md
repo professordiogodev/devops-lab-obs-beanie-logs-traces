@@ -4,9 +4,9 @@ Fork URL: <!-- paste the URL of your fork here -->
 
 ## Files to commit
 
-- [ ] `compose.observability.yaml`: Loki, Tempo, the OpenTelemetry Collector and Alloy
+- [ ] `compose.observability.yaml`: Loki, Tempo, the OpenTelemetry Collector and Alloy (provided, keep it in your fork)
 - [ ] `alloy/config.alloy`, `otel/collector.yaml`, `.env`
-- [ ] `grafana/provisioning/datasources/loki.yml` and `tempo.yml`
+- [ ] `grafana/provisioning/datasources/loki.yml` and `tempo.yml` (provided, keep them in your fork)
 
 ## Questions
 

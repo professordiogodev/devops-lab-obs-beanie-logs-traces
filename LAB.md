@@ -12,13 +12,13 @@ Metrics answer *"is it broken, and how much?"*. To answer *"what happened to thi
 
 > **Your mission**
 > - Start Beanie (it logs one JSON object per line and emits OpenTelemetry traces)
-> - Collect the logs of all containers into **Loki** with **Alloy**, with the right labels and nothing that explodes cardinality
-> - Send the traces through an **OpenTelemetry Collector** to **Tempo**
-> - Provision Grafana so that a log line links to its trace and a span links to its logs
+> - Collect the logs of all containers into **Loki** with **Alloy** (you write its pipeline), with the right labels and nothing that explodes cardinality
+> - Send the traces through an **OpenTelemetry Collector** (you write its configuration) to **Tempo**
+> - Read the provided Grafana provisioning that links a log line to its trace and a span to its logs, and use the links
 > - Slow payments down on purpose and find the slow span of one order
 > - Tear it all down and prove it
 
-**Time:** 150-180 min | **Cost:** free on your own machine | **You need:** Docker with Compose v2 (about 6 GB of memory), git, curl, Python 3 and a terminal.
+**Time:** 100-120 min | **Cost:** free on your own machine | **You need:** Docker with Compose v2 (about 6 GB of memory), git, curl, Python 3 and a terminal.
 
 ---
 
@@ -39,9 +39,9 @@ Each line is a JSON object with `ts`, `level`, `service`, `msg`, `trace_id` and 
 
 ---
 
-## Part 1 - The back end
+## Part 1 - The back end (provided)
 
-Write `compose.observability.yaml` (the comments say exactly what): **Loki** (log storage), **Tempo** (trace storage), the **OpenTelemetry Collector** (receives spans from the services and forwards them) and **Alloy** (reads the containers' logs and ships them to Loki). The configuration of Loki and Tempo is provided; read it, they are short.
+`compose.observability.yaml` is already written: **Loki** (log storage), **Tempo** (trace storage), the **OpenTelemetry Collector** (receives spans from the services and forwards them) and **Alloy** (reads the containers' logs and ships them to Loki). Read it, together with the configuration of Loki and Tempo (`loki/`, `tempo/`): they are short. The two configurations that matter for this lab, **Alloy's** and **the Collector's**, are yours, in the next parts.
 
 Then copy `.env.example` to `.env` and fill in `OTEL_ENDPOINT`: the address, inside the Compose network, where Beanie must send OTLP/HTTP spans. Compose reads `.env` by itself, which is how the same Beanie file serves a lab with tracing and one without.
 
@@ -49,7 +49,40 @@ Then copy `.env.example` to `.env` and fill in `OTEL_ENDPOINT`: the address, ins
 
 ## Part 2 - Logs: from container to Loki
 
-Write `alloy/config.alloy` (five components, listed in its comments). Start everything:
+Write `alloy/config.alloy` (five components, listed in its comments).
+
+<details>
+<summary>Show the Alloy syntax, with the first two components written</summary>
+
+Alloy configuration is a list of **components**. Each has a type and a name (`discovery.docker "containers"`), takes settings, and exposes an output that the next component reads, such as `discovery.docker.containers.targets`. Logs flow with `forward_to = [component.receiver]`:
+
+```text
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=beanie-lt"]
+  }
+}
+
+discovery.relabel "services" {
+  targets = discovery.docker.containers.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+// next: loki.source.docker (read the logs of these targets, forward them to the next step),
+//       loki.process (stage.json to extract level, request_id and trace_id; stage.labels for ONLY level),
+//       loki.write (url http://loki:3100/loki/api/v1/push)
+```
+
+Settings use `=` and blocks use `{ }` (not YAML). A list is `[ ... ]` and a map is `{ key = "value" }`. Alloy's UI at http://localhost:12345 shows an error next to a broken component.
+
+</details>
+
+Start everything:
 
 ```bash
 docker compose -f compose.beanie.yaml -f compose.grafana.yaml -f compose.observability.yaml up -d
@@ -76,7 +109,36 @@ You should see the lines of several services, in order. That is the whole order,
 
 ## Part 3 - Traces: the Collector and Tempo
 
-Write `otel/collector.yaml` (receivers, processors, exporters, one pipeline). The `memory_limiter` comes **first** in the chain: its job is to refuse data before the Collector itself runs out of memory. Restart Beanie so it picks up `.env`, place an order, and then look in Tempo:
+Write `otel/collector.yaml` (receivers, processors, exporters, one pipeline).
+
+<details>
+<summary>Show the shape of a Collector configuration</summary>
+
+A Collector config has four parts: **receivers** (where data comes in), **processors** (what happens to it on the way), **exporters** (where it goes) and the **`service`** section that connects them into **pipelines**. Defining a component does nothing until a pipeline lists it:
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  batch: {}
+  # memory_limiter: yours (limit_mib 200, spike_limit_mib 50, check_interval 1s)
+exporters:
+  otlphttp:
+    endpoint: http://tempo:4318
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]          # the order of this list is the order of the chain
+      exporters: [otlphttp]
+```
+
+</details>
+
+The `memory_limiter` comes **first** in the chain: its job is to refuse data before the Collector itself runs out of memory. Restart Beanie so it picks up `.env`, place an order, and then look in Tempo:
 
 ```bash
 curl -s "localhost:3200/api/search?tags=service.name%3Dgateway&limit=5" | python3 -m json.tool | head -30
@@ -88,9 +150,9 @@ Open the trace by id (`/api/traces/<traceID>`) and count the services in it. The
 
 ---
 
-## Part 4 - Join them
+## Part 4 - Join them (provided)
 
-Provision Grafana's data sources (`grafana/provisioning/datasources/loki.yml` and `tempo.yml`, see the comments). In **Loki** a *derived field* turns the `trace_id` in a log line into a link to Tempo. In **Tempo**, *trace to logs* does the opposite. Restart Grafana, open Explore, run `{service="gateway"}`, click a log line and use **View trace**; then from the trace use **Logs for this span**.
+Grafana's data sources are already provisioned: read `grafana/provisioning/datasources/loki.yml` and `tempo.yml`. In **Loki** a *derived field* turns the `trace_id` in a log line into a link to Tempo. In **Tempo**, *trace to logs* does the opposite. Open Explore in Grafana (http://localhost:3000, `admin` / `beanie-lab`), run `{service="gateway"}`, click a log line and use **View trace**; then from the trace use **Logs for this span**.
 
 Note that Grafana expands `${...}` in provisioning files, so a literal `${__value.raw}` is written `$${__value.raw}`.
 
@@ -121,7 +183,7 @@ Do the 3 a.m. investigation with only Grafana: find the slow trace by duration (
 ./verify.sh
 ```
 
-It reads Loki, Tempo and Grafana through their APIs. It places an order and follows its `trace_id` across services, finds the trace by the same id in Tempo, tests your derived-field regex against a real log line, checks the provisioned data sources and links, then slows payments down and checks that the slow span is found in the right service. It takes about 6 minutes. Fix what is red and run it again until it ends with **ALL CHECKS PASSED**.
+It reads Loki, Tempo and Grafana through their APIs. It places an order and follows its `trace_id` across services, finds the trace by the same id in Tempo, tests your derived-field regex against a real log line, checks the provisioned data sources and links, then slows payments down and checks that the slow span is found in the right service. It takes about 6 minutes. **Wait a minute after starting the stack before you run it**: the gateway only writes logs once it has seen traffic, and Loki needs to have them. Fix what is red and run it again until it ends with **ALL CHECKS PASSED**.
 
 > **Stuck?** No labels in Loki: Alloy cannot read the Docker socket, or the filter matches no container (look at Alloy's logs). `level` missing: `stage.labels` runs after `stage.json`. No traces: `.env` was changed after Beanie started (recreate the containers), or the Collector's receiver is on the wrong port. Traces in the Collector logs but not in Tempo: the exporter endpoint. The derived field does nothing: the regular expression must match the JSON text exactly. Look at a real line in Explore (Beanie writes `"trace_id": "..."`, with a space after the colon) and test your expression against it. Tempo `permission denied` on `/var/tempo`: the lab runs it as root for the volume.
 
@@ -159,9 +221,9 @@ Answer the questions in `SUBMISSION.md` in **your fork** (paste output in code b
 
 **Files to commit**
 
-- `compose.observability.yaml`: Loki, Tempo, the OpenTelemetry Collector and Alloy
+- `compose.observability.yaml`: Loki, Tempo, the OpenTelemetry Collector and Alloy (provided, keep it in your fork)
 - `alloy/config.alloy`, `otel/collector.yaml`, `.env`
-- `grafana/provisioning/datasources/loki.yml` and `tempo.yml`
+- `grafana/provisioning/datasources/loki.yml` and `tempo.yml` (provided, keep them in your fork)
 
 **Questions to answer**
 

@@ -1,4 +1,14 @@
-# TODO: a Tempo data source (uid: tempo, url http://tempo:3200) that can jump from a span to the logs of that trace:
-#   jsonData.tracesToLogsV2: datasourceUid loki, filterByTraceID true, spanStartTimeShift "-1m", spanEndTimeShift "1m"
-#   (look up the exact options in the docs; the Loki side is a data source with uid loki)
-# Docs: https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/
+# PROVIDED (read it): the Tempo data source, with "trace to logs": from a span, jump to the logs of that trace in Loki.
+apiVersion: 1
+datasources:
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: true
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift: "1m"

@@ -1,3 +1,16 @@
-# TODO: a Loki data source (uid: loki, url http://loki:3100) with a derived field so a log line links to its trace:
-#   jsonData.derivedFields: name TraceID, matcherRegex that matches the trace_id in a real log line (look at one: mind the spaces), url ${__value.raw}, datasourceUid tempo, urlDisplayLabel "View trace"
-# Docs: https://grafana.com/docs/grafana/latest/datasources/loki/configure-loki-data-source/
+# PROVIDED (read it): the Loki data source, with a "derived field" that turns the trace_id in a log line into a link to Tempo.
+# Grafana expands ${...} in provisioning files, so a literal ${__value.raw} is written $${__value.raw}.
+apiVersion: 1
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: TraceID
+          matcherRegex: '"trace_id": "(\w+)"'      # Beanie writes "trace_id": "..." with a space after the colon
+          url: $${__value.raw}                      # the captured value, sent as the query to the Tempo data source
+          datasourceUid: tempo
+          urlDisplayLabel: View trace
