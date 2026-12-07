@@ -47,7 +47,7 @@ Metrics answer *"is it broken, and how much?"*. To answer *"what happened to thi
 
 ## Part 0 - What Beanie gives you
 
-Fork this repository, clone your fork and run `./setup.sh`. Then start Beanie alone and look at one request:
+Fork this repository, clone your fork and run `./setup.sh` (without `sudo`). Then start Beanie alone and look at one request:
 
 ```bash
 docker compose -f compose.beanie.yaml up -d
